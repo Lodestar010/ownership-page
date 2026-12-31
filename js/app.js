@@ -37,7 +37,8 @@
     "function resolver(bytes32 node) view returns (address)",
     "function setResolver(bytes32 node, address resolver)",
     "function isApprovedForAll(address owner, address operator) view returns (bool)",
-    "function setApprovalForAll(address operator, bool approved)"
+    "function setApprovalForAll(address operator, bool approved)",
+    "function setOwner(bytes32 node, address newOwner)"
   ];
   var RESOLVER_ABI = [
     "function contenthash(bytes32 node) view returns (bytes)",
@@ -52,6 +53,8 @@
     "function revokeSubname(bytes32 parentNode, string label)",
     "function subnamePrice(bytes32 parentNode) view returns (uint256)",
     "function subnamePermanent(bytes32 parentNode) view returns (bool)",
+    "function syncTransfer(bytes32 node)",
+    "function lastUseOf(bytes32 node) view returns (uint64)",
     "event SubnameRegistered(bytes32 indexed subnode, bytes32 indexed parentNode, string label, address indexed owner, uint64 expiry)",
     "event SubnameRevoked(bytes32 indexed subnode, bytes32 indexed parentNode)"
   ];
@@ -79,6 +82,9 @@
   var subnamesManage = $("subnames-manage"), subnameLabelInput = $("subname-label-input");
   var subnameParentSuffix = $("subname-parent-suffix"), subnameOwnerInput = $("subname-owner-input");
   var subnamePriceEl = $("subname-price"), createSubnameBtn = $("create-subname-btn"), subnameStatus = $("subname-status");
+  var transferPanel = $("transfer-panel"), transferIntro = $("transfer-intro"), transferOwnerEl = $("transfer-owner");
+  var transferManage = $("transfer-manage"), transferToInput = $("transfer-to-input");
+  var transferBtn = $("transfer-btn"), transferStatus = $("transfer-status");
   var operatorSection = $("operator-section"), operatorInput = $("operator-input");
   var operatorCurrent = $("operator-current"), operatorStatus = $("operator-status");
   var approveOperatorBtn = $("approve-operator-btn"), removeOperatorBtn = $("remove-operator-btn");
@@ -182,6 +188,7 @@
     if (lastLookup && lastLookup.available) showRegisterPanel(lastLookup.label);
     maybeShowPointPanel();
     maybeShowSubnamesPanel();
+    maybeShowTransferPanel();
     if (eip1193 && typeof eip1193.on === "function") {
       eip1193.on("accountsChanged", function () { disconnectWallet(); });
       eip1193.on("chainChanged", function () { window.location.reload(); });
@@ -249,6 +256,7 @@
     registerStatus.textContent = "";
     hidePoint();
     maybeShowSubnamesPanel();
+    maybeShowTransferPanel();
     if (lastLookup && lastLookup.available) showRegisterPanel(lastLookup.label);
   }
 
@@ -303,6 +311,7 @@
     hideRegister();
     hidePoint();
     hideSubnames();
+    hideTransfer();
     registerStatus.textContent = "";
     resultBox.classList.remove("hidden");
     if (label.length < 3) {
@@ -336,6 +345,7 @@
           "<p>Owner: <span class='mono'>" + owner + "</span><br>Term ends (UTC): " + when + " — while a name stays in use, it renews at no charge.</p>";
         maybeShowPointPanel();
         maybeShowSubnamesPanel();
+        maybeShowTransferPanel();
       }
     } catch (e) {
       lastLookup = null;
@@ -371,6 +381,7 @@
       hideRegister();
       maybeShowPointPanel();
       maybeShowSubnamesPanel();
+      maybeShowTransferPanel();
       resultBox.innerHTML = "<p class='status-taken'>✗ " + label + ".arc is taken — by you. Welcome aboard.</p>";
     } catch (e) {
       registerStatus.textContent = "Registration failed: " + contractErrText(e);
@@ -712,5 +723,79 @@
     }
   });
 
+  /* ---------------- Transfer this name ----------------
+   * Registry.setOwner moves the name; the contracts let the owner — or an
+   * operator the owner approved for all, the standing an agent's wallet
+   * acts under — make the transfer. A Registry transfer carries no hook,
+   * so the page follows it with the Registrar's permissionless
+   * syncTransfer: that records the move as a use of the name, the same
+   * reset a sale gets immediately. Two wallet confirmations, both
+   * explained before the first one is asked for.
+   */
+
+  function hideTransfer() {
+    transferPanel.classList.add("hidden");
+    transferManage.classList.add("hidden");
+  }
+
+  async function refreshTransfer() {
+    if (!lastLookup || lastLookup.available || !lastLookup.owner) { hideTransfer(); return; }
+    if (lastLookup.owner === ethers.ZeroAddress) { hideTransfer(); return; }
+    var owner = lastLookup.owner;
+    transferPanel.classList.remove("hidden");
+    transferOwnerEl.textContent = owner;
+    if (!wallet) {
+      transferIntro.textContent = "Connect the wallet that owns this name — or an operator wallet it approved — to transfer it.";
+      transferManage.classList.add("hidden");
+      return;
+    }
+    var standing = await subnameStanding(lastLookup.node, owner);
+    if (!standing.isOwner && !standing.isOperator) {
+      transferIntro.textContent = "Your connected wallet doesn't own this name and isn't an approved operator for it, so it can't transfer it.";
+      transferManage.classList.add("hidden");
+      return;
+    }
+    transferIntro.textContent = standing.isOwner
+      ? "You own " + lastLookup.label + ".arc — you can transfer it to another wallet."
+      : "You're acting for " + lastLookup.label + ".arc as an approved operator — the standing an agent wallet acts under — and can transfer it for its owner.";
+    transferManage.classList.remove("hidden");
+  }
+
+  function maybeShowTransferPanel() { refreshTransfer(); }
+
+  transferBtn.addEventListener("click", async function () {
+    if (!wallet || !lastLookup || lastLookup.available) return;
+    var node = lastLookup.node;
+    var label = lastLookup.label;
+    var to = transferToInput.value.trim();
+    if (!ethers.isAddress(to)) { transferStatus.textContent = "Enter a valid address for the new owner."; return; }
+    if (to.toLowerCase() === lastLookup.owner.toLowerCase()) {
+      transferStatus.textContent = "That address already owns this name.";
+      return;
+    }
+    transferBtn.disabled = true;
+    try {
+      var registrySigned = new ethers.Contract(CFG.REGISTRY_ADDRESS, REGISTRY_ABI, wallet.signer);
+      var registrarSigned = new ethers.Contract(CFG.REGISTRAR_ADDRESS, REGISTRAR_ABI, wallet.signer);
+      transferStatus.textContent = "Your wallet will ask you to confirm transferring " + label + ".arc — first of two confirmations.";
+      var tx = await registrySigned.setOwner(node, to);
+      transferStatus.innerHTML = "Transfer sent — waiting for confirmation… <span class='mono'>" + tx.hash + "</span>";
+      var receipt = await tx.wait();
+      transferStatus.textContent = "Transfer confirmed. Your wallet will ask once more — the sync that records the move as a use of the name.";
+      var tx2 = await registrarSigned.syncTransfer(node);
+      await tx2.wait();
+      transferStatus.innerHTML =
+        "✓ <strong>" + label + ".arc transferred</strong> to <span class='mono'>" + to + "</span>. Tx: <a href='" +
+        CFG.EXPLORER_URL + "/tx/" + receipt.hash + "'>" + receipt.hash + "</a>";
+      transferToInput.value = "";
+      // Re-run the lookup so every panel shows the new reality.
+      labelInput.value = label;
+      doLookup({ preventDefault: function () {} });
+    } catch (e) {
+      transferStatus.textContent = "The transfer failed: " + contractErrText(e);
+    } finally {
+      transferBtn.disabled = false;
+    }
+  });
   refreshConnectButton();
 })();
