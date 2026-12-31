@@ -31,19 +31,19 @@ lockup (upper-right superscript, navy) on distributed files. The header uses
 
 ## Contracts (Arc testnet, chain 5042002, RPC https://rpc.testnet.arc.io)
 
-- Registry proxy: `0x523553fC7fC78F97386F0740847d9E594119D8Bb`
-- Registrar proxy: `0xb8351Bcc980dA96b091C42092b8d53A7C647E35b`
+- Registry proxy: `0x8aD3CF057009c5cf5b3409e916aeF8244c0511e8`
+- Registrar proxy: `0x8f25356CD7dc8b78585cc77Ea79F914Cf27511C1`
 
-Provenance — all three agree:
-`@lodestarfo/arc-naming-contracts@0.2.2` `addresses.json` (npm, canonical);
-`naming-service/deployments/arc-testnet.json`;
-`naming-service/packages/arc-naming-contracts/addresses.json`.
-ABIs likewise from the npm package, cross-checked against
-`naming-service/contracts/Registrar.sol` / `Registry.sol`.
+Provenance: the Run 2 deployment of 2026-12-24 (RUN2-ADDRESSES.json in the
+audit kit). The Run 1 addresses that stood here before the cutover were
+retired with Run 1. ABIs cross-checked against the audited Run 2 source
+(`contracts/Registrar.sol` / `Registry.sol`).
 
 Registration mechanics (from the ABI + source): single-step payable
 `register(label, newOwner)` — no commit/reveal. Live price per registration =
-`quoteFor(label, account)` (tierPrice + matching fee) + `bulkPriceOf(account)`,
+`quoteFor(label, account)` (tierPrice + bulkSurcharge — the surcharge already
+rides inside the quote's second figure; adding `bulkPriceOf` on top counts it
+twice — that error was found in the Dec 30 walk-through and fixed),
 read fresh before every transaction; never hardcoded. Names hang off
 `ROOT_NODE = bytes32(0)`: `node = keccak256(0x00…00 ‖ keccak256(label))`.
 
