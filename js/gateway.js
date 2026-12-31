@@ -4,12 +4,13 @@
  *
  * Anyone with an ordinary browser enters a name and lands on what it
  * points to. The door reads the name's resolver and content hash from
- * the contracts, then hands the visitor's browser to the in-browser
- * gateway: the content is fetched by the visitor's own browser from
- * the IPFS network (our own node included — it holds the pinned
- * content) instead of through a public gateway server. The visitor
- * needs no wallet and touches no chain; the reads below are
- * read-only calls.
+ * the contracts, then the visitor's own browser fetches the content's
+ * blocks from this door itself — the blocks are served here in
+ * trustless (CAR) form — and verifies every block against the
+ * content address before rendering it (DJ's ruling, 2026-12-31: our
+ * own hosting as the block source, verified in the browser; no
+ * third-party gateway or pinner in the path). The visitor needs no
+ * wallet and touches no chain; the reads below are read-only calls.
  *
  * Contract facts come from the project's deployment record, pushed
  * into the block below by tools/sync.py — never edited by hand.
@@ -57,10 +58,12 @@ function contenthashToCid(hash) {
   return cidString(bytes);
 }
 
-// The in-browser gateway (DJ's ruling, 2026-12-31): a service-worker
-// gateway that runs in the visitor's own browser and fetches the
-// content from the IPFS network itself.
-var INBROWSER_GATEWAY = "https://inbrowser.link/ipfs/";
+// The in-browser verified fetch client (DJ's ruling, 2026-12-31):
+// it runs in the visitor's browser, pulls blocks from the gateway
+// configured below — this door's own origin, which serves the blocks
+// in trustless CAR form — and verifies each block against the
+// content address before anything is rendered.
+var VERIFIED_FETCH_MODULE = "https://esm.sh/@helia/verified-fetch@8.1.3";
 
 function setStatus(msg) {
   var el = document.getElementById("gw-status");
@@ -91,8 +94,33 @@ async function serveName(rawName) {
     setStatus(label + ".arc exists but is not pointed at any content yet.");
     return;
   }
-  setStatus("Found what " + label + ".arc points to — opening it in your browser…");
-  window.location.assign(INBROWSER_GATEWAY + cid + "/");
+  setStatus("Found what " + label + ".arc points to — fetching it in your browser and verifying it…");
+  var html = null;
+  try {
+    var mod = await import(VERIFIED_FETCH_MODULE);
+    var verifiedFetch = await mod.createVerifiedFetch({
+      gateways: [window.location.origin],
+      routers: []
+    });
+    var tries = ["ipfs://" + cid + "/index.html", "ipfs://" + cid];
+    for (var t = 0; t < tries.length && html === null; t++) {
+      try {
+        var resp = await verifiedFetch(tries[t]);
+        if (resp.ok) html = await resp.text();
+      } catch (e) { /* fall through to the next form */ }
+    }
+  } catch (e) { html = null; }
+  if (html === null) {
+    setStatus("The content " + label + ".arc points to could not be loaded just now. Please try again in a moment.");
+    return;
+  }
+  if (!/<base[\s>]/i.test(html)) {
+    var baseHref = window.location.href.split("?")[0].replace(/[^/]*$/, "");
+    html = html.replace(/<head([^>]*)>/i, '<head$1><base href="' + baseHref + '">');
+  }
+  document.open();
+  document.write(html);
+  document.close();
 }
 
 document.addEventListener("DOMContentLoaded", function () {
