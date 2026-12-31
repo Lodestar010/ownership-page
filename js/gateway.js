@@ -19,7 +19,8 @@ var GATEWAY_CONFIG = {
   REGISTRY_ADDRESS: "0x8aD3CF057009c5cf5b3409e916aeF8244c0511e8",
   RESOLVER_ADDRESS: "0xB3c7403D6F718973852085481b0c88b005BfDa71",
   CHAIN_ID: 5042002,
-  RPC_URL: "https://rpc.testnet.arc.io"
+  RPC_URL: "https://rpc.testnet.arc.io",
+  CONTENT_GATEWAY: "https://ownership-gateway.gratefulhead.workers.dev"
 };
 
 var REGISTRY_ABI = [
@@ -99,7 +100,7 @@ async function serveName(rawName) {
   try {
     var mod = await import(VERIFIED_FETCH_MODULE);
     var verifiedFetch = await mod.createVerifiedFetch({
-      gateways: [window.location.origin],
+      gateways: [GATEWAY_CONFIG.CONTENT_GATEWAY],
       routers: []
     });
     var tries = ["ipfs://" + cid + "/index.html", "ipfs://" + cid];
