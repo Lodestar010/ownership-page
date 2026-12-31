@@ -9,14 +9,21 @@
  * Contract facts (verified against @lodestarfo/arc-naming-contracts v0.2.2
  * ABIs and contracts/Registrar.sol):
  *   - Registrar.available(label) -> bool
- *   - Registrar.quoteFor(label, account) -> (tierPrice, fee)
- *       total = tierPrice + fee + Registrar.bulkPriceOf(account)
+ *   - Registrar.quoteFor(label, account) -> (tierPrice, bulkSurcharge)
+ *       total = tierPrice + bulkSurcharge — the quote IS the whole price.
+ *       The surcharge already rides inside quoteFor's second figure;
+ *       adding bulkPriceOf on top counts it twice (fixed 2026-12-30).
  *       7+ char names: tierPrice 0. 3-6 chars: tier price. 1-2 chars: locked.
  *   - Registrar.register(label, newOwner) payable — single step, no
  *     commit/reveal; overpayment is refunded by the contract.
  *   - Names hang off ROOT_NODE = bytes32(0):
  *       node = keccak256(abi.encodePacked(ROOT_NODE, keccak256(label)))
  *   - Registry.owner(node) -> current owner (zero address = unregistered)
+ *   - Registry.resolver(node) -> the resolver set for the name (zero = none)
+ *   - Registry.setResolver(node, resolver) — owner only; points the name at
+ *     the deployment's Resolver (CFG.RESOLVER_ADDRESS).
+ *   - Resolver.contenthash(node) -> the name's content hash (empty = unset)
+ *   - Resolver.setContenthash(node, bytes) — owner only.
  *   - Registrar.expiryOf(node) -> term expiry (terms are 2 years, renewals free)
  *   - Payment is the chain's native token (USDC on Arc, 18 decimals here).
  */
@@ -25,12 +32,17 @@
   var CFG = window.OWNERSHIP_CONFIG;
 
   var REGISTRY_ABI = [
-    "function owner(bytes32 node) view returns (address)"
+    "function owner(bytes32 node) view returns (address)",
+    "function resolver(bytes32 node) view returns (address)",
+    "function setResolver(bytes32 node, address resolver)"
+  ];
+  var RESOLVER_ABI = [
+    "function contenthash(bytes32 node) view returns (bytes)",
+    "function setContenthash(bytes32 node, bytes hash)"
   ];
   var REGISTRAR_ABI = [
     "function available(string label) view returns (bool)",
-    "function quoteFor(string label, address account) view returns (uint256 tierPrice, uint256 fee)",
-    "function bulkPriceOf(address account) view returns (uint256)",
+    "function quoteFor(string label, address account) view returns (uint256 tierPrice, uint256 bulkSurcharge)",
     "function expiryOf(bytes32 node) view returns (uint64)",
     "function register(string label, address newOwner) payable"
   ];
@@ -38,11 +50,12 @@
   var readProvider = new ethers.JsonRpcProvider(CFG.RPC_URL);
   var registry = new ethers.Contract(CFG.REGISTRY_ADDRESS, REGISTRY_ABI, readProvider);
   var registrar = new ethers.Contract(CFG.REGISTRAR_ADDRESS, REGISTRAR_ABI, readProvider);
+  var resolver = new ethers.Contract(CFG.RESOLVER_ADDRESS, RESOLVER_ABI, readProvider);
 
   // Wallet state: { kind: 'metamask' | 'walletconnect', provider (BrowserProvider),
   //                 signer, address }
   var wallet = null;
-  // Last lookup: { label, available, node }
+  // Last lookup: { label, available, node, owner }
   var lastLookup = null;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -50,6 +63,9 @@
   var lookupForm = $("lookup-form"), labelInput = $("label-input"), lookupBtn = $("lookup-btn");
   var resultBox = $("lookup-result"), registerPanel = $("register-panel");
   var registerPrice = $("register-price"), registerBtn = $("register-btn"), registerStatus = $("register-status");
+  var pointPanel = $("point-panel"), pointResolver = $("point-resolver"), pointContenthash = $("point-contenthash");
+  var setResolverBtn = $("set-resolver-btn"), contenthashInput = $("contenthash-input");
+  var setContenthashBtn = $("set-contenthash-btn"), pointStatus = $("point-status");
 
   function shortAddr(a) { return a.slice(0, 6) + "…" + a.slice(-4); }
   function fmtUsdc(wei) {
@@ -75,6 +91,7 @@
     if (m.indexOf("AlreadyRegistered") >= 0) return "That name was just registered by someone else.";
     if (m.indexOf("InsufficientPayment") >= 0) return "The price changed before the transaction went through — look the name up again for a fresh quote.";
     if (m.indexOf("LabelTooLong") >= 0) return "That name is too long.";
+    if (m.indexOf("Unauthorized") >= 0) return "Only the name's owner can change this — connect the wallet that owns the name.";
     if (m.indexOf("CALL_EXCEPTION") >= 0) return "The contract rejected the transaction. Look the name up again and retry.";
     return m;
   }
@@ -143,6 +160,7 @@
     wallet = { kind: kind, eip1193: eip1193, provider: provider, signer: signer, address: address };
     refreshConnectButton();
     if (lastLookup && lastLookup.available) showRegisterPanel(lastLookup.label);
+    maybeShowPointPanel();
     if (eip1193 && typeof eip1193.on === "function") {
       eip1193.on("accountsChanged", function () { disconnectWallet(); });
       eip1193.on("chainChanged", function () { window.location.reload(); });
@@ -184,6 +202,7 @@
     wallet = null;
     refreshConnectButton();
     registerStatus.textContent = "";
+    hidePoint();
     if (lastLookup && lastLookup.available) showRegisterPanel(lastLookup.label);
   }
 
@@ -204,9 +223,8 @@
 
   async function quote(label, account) {
     var q = await registrar.quoteFor(label, account);
-    var bulk = await registrar.bulkPriceOf(account);
-    var total = q[0] + q[1] + bulk;
-    return { tierPrice: q[0], fee: q[1], bulk: bulk, total: total };
+    var total = q[0] + q[1];
+    return { tierPrice: q[0], bulk: q[1], total: total };
   }
 
   function hideRegister() { registerPanel.classList.add("hidden"); }
@@ -225,7 +243,6 @@
       registerPrice.innerHTML = "<strong>Price: 0 testnet USDC</strong> for this name" + (wallet ? "" : " (connect a wallet to register)") + ".";
     } else {
       parts.push("name price " + fmtUsdc(q.tierPrice));
-      if (q.fee > 0n) parts.push("fee " + fmtUsdc(q.fee));
       if (q.bulk > 0n) parts.push("bulk surcharge " + fmtUsdc(q.bulk));
       registerPrice.innerHTML = "<strong>Price: " + fmtUsdc(q.total) + "</strong> (" + parts.join(" + ") + "), testnet USDC — one all-in price, paid once.";
     }
@@ -238,6 +255,7 @@
     ev.preventDefault();
     var label = normalizeLabel(labelInput.value);
     hideRegister();
+    hidePoint();
     registerStatus.textContent = "";
     resultBox.classList.remove("hidden");
     if (label.length < 3) {
@@ -262,13 +280,14 @@
       } else {
         var owner = await registry.owner(node);
         var expiry = await registrar.expiryOf(node);
-        lastLookup = { label: label, available: false, node: node };
+        lastLookup = { label: label, available: false, node: node, owner: owner };
         var when = expiry > 0n
           ? new Date(Number(expiry) * 1000).toISOString().slice(0, 10)
           : "unknown";
         resultBox.innerHTML =
           "<p class='status-taken'>✗ " + label + ".arc is taken.</p>" +
           "<p>Owner: <span class='mono'>" + owner + "</span><br>Term ends (UTC): " + when + " — while a name stays in use, it renews at no charge.</p>";
+        maybeShowPointPanel();
       }
     } catch (e) {
       lastLookup = null;
@@ -306,6 +325,95 @@
       registerStatus.textContent = "Registration failed: " + contractErrText(e);
     } finally {
       registerBtn.disabled = false;
+    }
+  });
+
+  /* ---------------- Point this name (owner only) ---------------- */
+
+  function hidePoint() { pointPanel.classList.add("hidden"); }
+
+  // The panel belongs to the lookup flow: it shows only when the last
+  // looked-up name has an owner and the connected wallet is that owner.
+  function maybeShowPointPanel() {
+    if (!wallet || !lastLookup || lastLookup.available || !lastLookup.owner) { hidePoint(); return; }
+    if (lastLookup.owner === ethers.ZeroAddress) { hidePoint(); return; }
+    if (lastLookup.owner.toLowerCase() !== wallet.address.toLowerCase()) { hidePoint(); return; }
+    showPointPanel(lastLookup.node);
+  }
+
+  async function refreshPointPanel(node) {
+    var current = await registry.resolver(node);
+    var hash = await resolver.contenthash(node);
+    if (current === ethers.ZeroAddress) {
+      pointResolver.textContent = "not set";
+    } else {
+      pointResolver.textContent = current;
+    }
+    pointContenthash.textContent = (hash && hash !== "0x") ? hash : "not set";
+    var already = current.toLowerCase() === CFG.RESOLVER_ADDRESS.toLowerCase();
+    setResolverBtn.disabled = already;
+    setResolverBtn.textContent = already ? "Set the resolver — already set" : "Set the resolver";
+    return current;
+  }
+
+  async function showPointPanel(node) {
+    pointStatus.textContent = "";
+    pointResolver.textContent = "…";
+    pointContenthash.textContent = "…";
+    pointPanel.classList.remove("hidden");
+    try {
+      await refreshPointPanel(node);
+    } catch (e) {
+      pointStatus.textContent = "Could not read this name's current settings: " + contractErrText(e);
+    }
+  }
+
+  function validContentHash(v) {
+    // 0x-prefixed, even-length hex (whole bytes), at least one byte.
+    return /^0x(?:[0-9a-fA-F]{2})+$/.test(v);
+  }
+  contenthashInput.addEventListener("input", function () {
+    setContenthashBtn.disabled = !validContentHash(contenthashInput.value.trim());
+  });
+
+  setResolverBtn.addEventListener("click", async function () {
+    if (!wallet || !lastLookup || lastLookup.available) return;
+    var node = lastLookup.node;
+    setResolverBtn.disabled = true;
+    pointStatus.textContent = "Your wallet will ask you to confirm setting the resolver for " + lastLookup.label + ".arc.";
+    try {
+      var registrySigned = new ethers.Contract(CFG.REGISTRY_ADDRESS, REGISTRY_ABI, wallet.signer);
+      var tx = await registrySigned.setResolver(node, CFG.RESOLVER_ADDRESS);
+      pointStatus.innerHTML = "Transaction sent — waiting for confirmation… <span class='mono'>" + tx.hash + "</span>";
+      var receipt = await tx.wait();
+      await refreshPointPanel(node);
+      pointStatus.innerHTML =
+        "✓ <strong>Resolver set</strong> for " + lastLookup.label + ".arc. Tx: <a href='" + CFG.EXPLORER_URL + "/tx/" + receipt.hash + "'>" + receipt.hash + "</a>";
+    } catch (e) {
+      pointStatus.textContent = "Setting the resolver failed: " + contractErrText(e);
+      try { await refreshPointPanel(node); } catch (e2) { /* keep the failure message */ }
+    }
+  });
+
+  setContenthashBtn.addEventListener("click", async function () {
+    if (!wallet || !lastLookup || lastLookup.available) return;
+    var node = lastLookup.node;
+    var value = contenthashInput.value.trim();
+    if (!validContentHash(value)) return;
+    setContenthashBtn.disabled = true;
+    pointStatus.textContent = "Your wallet will ask you to confirm setting the content hash for " + lastLookup.label + ".arc.";
+    try {
+      var resolverSigned = new ethers.Contract(CFG.RESOLVER_ADDRESS, RESOLVER_ABI, wallet.signer);
+      var tx = await resolverSigned.setContenthash(node, value);
+      pointStatus.innerHTML = "Transaction sent — waiting for confirmation… <span class='mono'>" + tx.hash + "</span>";
+      var receipt = await tx.wait();
+      await refreshPointPanel(node);
+      pointStatus.innerHTML =
+        "✓ <strong>Content hash set</strong> for " + lastLookup.label + ".arc. Tx: <a href='" + CFG.EXPLORER_URL + "/tx/" + receipt.hash + "'>" + receipt.hash + "</a>";
+    } catch (e) {
+      pointStatus.textContent = "Setting the content hash failed: " + contractErrText(e);
+    } finally {
+      setContenthashBtn.disabled = !validContentHash(contenthashInput.value.trim());
     }
   });
 
