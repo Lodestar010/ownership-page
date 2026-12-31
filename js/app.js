@@ -168,17 +168,41 @@
     }
   }
 
+  var NO_WALLET_MSG = "No browser wallet found. On a phone, use the WalletConnect option, or open this page inside the MetaMask app's browser.";
+
+  function looksLikeNoProvider(e) {
+    var m = errText(e);
+    return m.indexOf("getProvider") >= 0 ||
+      (m.indexOf("request") >= 0 && m.indexOf("undefined") >= 0) ||
+      m.indexOf("is not a function") >= 0;
+  }
+
   async function connectInjected() {
     connectNote.textContent = "";
-    if (!window.ethereum) {
-      connectNote.textContent = "No browser wallet found. On a phone, use the WalletConnect option, or open this page inside the MetaMask app's browser.";
+    var eth = window.ethereum;
+    if (!eth || typeof eth.request !== "function") {
+      connectNote.textContent = NO_WALLET_MSG;
       return;
     }
     try {
-      await window.ethereum.request({ method: "eth_requestAccounts" });
-      await adoptProvider(window.ethereum, "metamask");
+      // Probe before use: a stub or broken provider throws here, and the
+      // plain message shows instead of a raw error from the wallet machinery.
+      await eth.request({ method: "eth_chainId" });
     } catch (e) {
-      connectNote.textContent = errText(e);
+      connectNote.textContent = NO_WALLET_MSG;
+      return;
+    }
+    try {
+      await eth.request({ method: "eth_requestAccounts" });
+      await adoptProvider(eth, "metamask");
+    } catch (e) {
+      if (e && e.code === 4001) {
+        connectNote.textContent = "The connection request was declined in the wallet.";
+      } else if (looksLikeNoProvider(e)) {
+        connectNote.textContent = NO_WALLET_MSG;
+      } else {
+        connectNote.textContent = errText(e);
+      }
     }
   }
 
