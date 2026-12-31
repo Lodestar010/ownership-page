@@ -13,7 +13,8 @@
  *       total = tierPrice + bulkSurcharge — the quote IS the whole price.
  *       The surcharge already rides inside quoteFor's second figure;
  *       adding bulkPriceOf on top counts it twice (fixed 2026-12-30).
- *       7+ char names: tierPrice 0. 3-6 chars: tier price. 1-2 chars: locked.
+ *       Prices come from the contract's tier table, read live via quoteFor.
+ *       1-2 char names are locked.
  *   - Registrar.register(label, newOwner) payable — single step, no
  *     commit/reveal; overpayment is refunded by the contract.
  *   - Names hang off ROOT_NODE = bytes32(0):
