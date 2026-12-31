@@ -72,6 +72,8 @@
   .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.88em; word-break: break-all; }
   .muted { font-size: 0.92rem; }
   .hidden { display: none !important; }
+  .subname-row { display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; align-items: baseline; padding: 0.35rem 0; border-bottom: 1px solid #ddd; }
+  .subname-row .who { flex: 1 1 auto; }
   #connect-panel {
     position: absolute; right: 1rem; top: 4.2rem; z-index: 20;
     background: var(--white); border: 2px solid var(--navy); border-radius: 8px;
@@ -179,6 +181,46 @@
       </p>
       <p><button id="set-contenthash-btn" type="button" disabled>Set the content hash</button></p>
       <p id="point-status" aria-live="polite"></p>
+    </div>
+
+    <div id="subnames-panel" class="panel gold hidden">
+      <h3>Subnames</h3>
+      <p class="muted" id="subnames-intro"></p>
+      <div id="subnames-list"></div>
+      <div id="subnames-manage" class="hidden">
+        <p>
+          <label for="subname-label-input">New subname</label><br>
+          <input type="text" id="subname-label-input" placeholder="blog"
+                 autocapitalize="none" spellcheck="false" aria-label="Subname to create">
+          <span id="subname-parent-suffix"></span>
+        </p>
+        <p>
+          <label for="subname-owner-input">Owned by (address)</label><br>
+          <input type="text" id="subname-owner-input" size="44"
+                 autocapitalize="none" spellcheck="false" aria-label="Subname owner address">
+        </p>
+        <p id="subname-price"></p>
+        <p><button id="create-subname-btn" type="button">Create subname</button></p>
+        <p id="subname-status" aria-live="polite"></p>
+        <div id="operator-section" class="hidden">
+          <h4>Let an agent wallet act for your names</h4>
+          <p class="muted">An approved operator — your second wallet, or an agent's
+          wallet — can create and revoke subnames and point your names, under the same
+          rules as you. Approval covers every name your wallet owns and can be removed
+          at any time.</p>
+          <p>
+            <label for="operator-input">Operator (agent) address</label><br>
+            <input type="text" id="operator-input" size="44"
+                   autocapitalize="none" spellcheck="false" aria-label="Operator address">
+          </p>
+          <p id="operator-current" class="muted"></p>
+          <p>
+            <button id="approve-operator-btn" type="button">Approve operator</button>
+            <button id="remove-operator-btn" type="button" class="secondary">Remove approval</button>
+          </p>
+          <p id="operator-status" aria-live="polite"></p>
+        </div>
+      </div>
     </div>
   </section>
 
