@@ -55,6 +55,8 @@
     "function available(string label) view returns (bool)",
     "function quoteFor(string label, address account) view returns (uint256 tierPrice, uint256 bulkSurcharge)",
     "function expiryOf(bytes32 node) view returns (uint64)",
+    "function lifecycleState(bytes32 node) view returns (uint8)",
+    "function release(string label)",
     "function register(string label, address newOwner) payable",
     "function registerSubname(bytes32 parentNode, string label, address newOwner) payable",
     "function revokeSubname(bytes32 parentNode, string label)",
@@ -99,6 +101,7 @@
   var marketListForm = $("market-list-form"), marketPriceInput = $("market-price-input");
   var marketApproveBtn = $("market-approve-btn"), marketListBtn = $("market-list-btn");
   var marketBuyBtn = $("market-buy-btn"), marketCancelBtn = $("market-cancel-btn"), marketStatus = $("market-status");
+  var releasePanel = $("release-panel"), releaseBtn = $("release-btn"), releaseStatus = $("release-status");
   var operatorSection = $("operator-section"), operatorInput = $("operator-input");
   var operatorCurrent = $("operator-current"), operatorStatus = $("operator-status");
   var approveOperatorBtn = $("approve-operator-btn"), removeOperatorBtn = $("remove-operator-btn");
@@ -204,6 +207,7 @@
     maybeShowSubnamesPanel();
     maybeShowTransferPanel();
     maybeShowMarketPanel();
+    maybeShowReleasePanel();
     if (eip1193 && typeof eip1193.on === "function") {
       eip1193.on("accountsChanged", function () { disconnectWallet(); });
       eip1193.on("chainChanged", function () { window.location.reload(); });
@@ -273,6 +277,7 @@
     maybeShowSubnamesPanel();
     maybeShowTransferPanel();
     maybeShowMarketPanel();
+    maybeShowReleasePanel();
     if (lastLookup && lastLookup.available) showRegisterPanel(lastLookup.label);
   }
 
@@ -363,6 +368,7 @@
         maybeShowSubnamesPanel();
         maybeShowTransferPanel();
     maybeShowMarketPanel();
+    maybeShowReleasePanel();
       }
     } catch (e) {
       lastLookup = null;
@@ -400,6 +406,7 @@
       maybeShowSubnamesPanel();
       maybeShowTransferPanel();
     maybeShowMarketPanel();
+    maybeShowReleasePanel();
       resultBox.innerHTML = "<p class='status-taken'>✗ " + label + ".arc is taken — by you. Welcome aboard.</p>";
     } catch (e) {
       registerStatus.textContent = "Registration failed: " + contractErrText(e);
@@ -907,6 +914,57 @@
   }
 
   function maybeShowMarketPanel() { refreshMarket(); }
+
+  // ---------- Release (an expired name returns to the pool) ----------
+  // The Registrar's lifecycle state 3 means the two-year term from last
+  // use has fully passed: the name still shows an owner, but anyone may
+  // call release(label) — permissionless, gas only — and the name then
+  // reads available at the standard quote.
+  async function refreshRelease() {
+    if (!lastLookup || lastLookup.available || !lastLookup.node) {
+      releasePanel.classList.add("hidden");
+      return;
+    }
+    try {
+      var state = await registrar.lifecycleState(lastLookup.node);
+      if (Number(state) !== 3) {
+        releasePanel.classList.add("hidden");
+        return;
+      }
+      releasePanel.classList.remove("hidden");
+      releaseStatus.textContent = "";
+    } catch (e) {
+      releasePanel.classList.add("hidden");
+    }
+  }
+
+  function maybeShowReleasePanel() { refreshRelease(); }
+
+  releaseBtn.addEventListener("click", async function () {
+    if (!lastLookup || lastLookup.available) return;
+    if (!wallet) {
+      releaseStatus.textContent = "Connect a wallet first — any wallet can release this name; the call costs only the network fee, and the name does not go to the wallet that releases it.";
+      return;
+    }
+    var label = lastLookup.label;
+    releaseBtn.disabled = true;
+    try {
+      var registrarSigned = new ethers.Contract(CFG.REGISTRAR_ADDRESS, REGISTRAR_ABI, wallet.signer);
+      releaseStatus.textContent = "Your wallet will ask you to confirm releasing " + label + ".arc back to the pool.";
+      var tx = await registrarSigned.release(label);
+      releaseStatus.innerHTML = "Release sent — waiting for confirmation… <span class='mono'>" + tx.hash + "</span>";
+      await tx.wait();
+      releaseStatus.textContent = "";
+      releasePanel.classList.add("hidden");
+      // Re-run the lookup: the name now reads available at the standard quote.
+      labelInput.value = label;
+      lookupForm.requestSubmit();
+    } catch (e) {
+      releaseStatus.textContent = "The release did not go through: " + contractErrText(e);
+    } finally {
+      releaseBtn.disabled = false;
+    }
+  });
 
   marketApproveBtn.addEventListener("click", async function () {
     if (!wallet || !lastLookup || lastLookup.available) return;
