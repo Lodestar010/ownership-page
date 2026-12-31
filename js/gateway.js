@@ -4,8 +4,12 @@
  *
  * Anyone with an ordinary browser enters a name and lands on what it
  * points to. The door reads the name's resolver and content hash from
- * the contracts and serves the pointed content. The visitor needs no
- * wallet and touches no chain; the reads below are read-only calls.
+ * the contracts, then hands the visitor's browser to the in-browser
+ * gateway: the content is fetched by the visitor's own browser from
+ * the IPFS network (our own node included — it holds the pinned
+ * content) instead of through a public gateway server. The visitor
+ * needs no wallet and touches no chain; the reads below are
+ * read-only calls.
  *
  * Contract facts come from the project's deployment record, pushed
  * into the block below by tools/sync.py — never edited by hand.
@@ -53,10 +57,10 @@ function contenthashToCid(hash) {
   return cidString(bytes);
 }
 
-var IPFS_DOORS = [
-  function (cid) { return "https://" + cid + ".ipfs.dweb.link/"; },
-  function (cid) { return "https://ipfs.io/ipfs/" + cid + "/"; }
-];
+// The in-browser gateway (DJ's ruling, 2026-12-31): a service-worker
+// gateway that runs in the visitor's own browser and fetches the
+// content from the IPFS network itself.
+var INBROWSER_GATEWAY = "https://inbrowser.link/ipfs/";
 
 function setStatus(msg) {
   var el = document.getElementById("gw-status");
@@ -87,25 +91,8 @@ async function serveName(rawName) {
     setStatus(label + ".arc exists but is not pointed at any content yet.");
     return;
   }
-  setStatus("Found what " + label + ".arc points to — loading it…");
-  var lastErr = null;
-  for (var i = 0; i < IPFS_DOORS.length; i++) {
-    var base = IPFS_DOORS[i](cid);
-    try {
-      var resp = await fetch(base, { redirect: "follow" });
-      if (!resp.ok) throw new Error("door answered " + resp.status);
-      var html = await resp.text();
-      var finalBase = resp.url || base;
-      if (!/<base[\s>]/i.test(html)) {
-        html = html.replace(/<head([^>]*)>/i, '<head$1><base href="' + finalBase + '">');
-      }
-      document.open();
-      document.write(html);
-      document.close();
-      return;
-    } catch (e) { lastErr = e; }
-  }
-  setStatus("The content " + label + ".arc points to could not be loaded just now. Please try again in a moment.");
+  setStatus("Found what " + label + ".arc points to — opening it in your browser…");
+  window.location.assign(INBROWSER_GATEWAY + cid + "/");
 }
 
 document.addEventListener("DOMContentLoaded", function () {
