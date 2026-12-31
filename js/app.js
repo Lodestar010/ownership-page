@@ -35,7 +35,9 @@
   var REGISTRY_ABI = [
     "function owner(bytes32 node) view returns (address)",
     "function resolver(bytes32 node) view returns (address)",
-    "function setResolver(bytes32 node, address resolver)"
+    "function setResolver(bytes32 node, address resolver)",
+    "function isApprovedForAll(address owner, address operator) view returns (bool)",
+    "function setApprovalForAll(address operator, bool approved)"
   ];
   var RESOLVER_ABI = [
     "function contenthash(bytes32 node) view returns (bytes)",
@@ -45,7 +47,13 @@
     "function available(string label) view returns (bool)",
     "function quoteFor(string label, address account) view returns (uint256 tierPrice, uint256 bulkSurcharge)",
     "function expiryOf(bytes32 node) view returns (uint64)",
-    "function register(string label, address newOwner) payable"
+    "function register(string label, address newOwner) payable",
+    "function registerSubname(bytes32 parentNode, string label, address newOwner) payable",
+    "function revokeSubname(bytes32 parentNode, string label)",
+    "function subnamePrice(bytes32 parentNode) view returns (uint256)",
+    "function subnamePermanent(bytes32 parentNode) view returns (bool)",
+    "event SubnameRegistered(bytes32 indexed subnode, bytes32 indexed parentNode, string label, address indexed owner, uint64 expiry)",
+    "event SubnameRevoked(bytes32 indexed subnode, bytes32 indexed parentNode)"
   ];
 
   var readProvider = new ethers.JsonRpcProvider(CFG.RPC_URL);
@@ -67,6 +75,13 @@
   var pointPanel = $("point-panel"), pointResolver = $("point-resolver"), pointContenthash = $("point-contenthash");
   var setResolverBtn = $("set-resolver-btn"), contenthashInput = $("contenthash-input");
   var setContenthashBtn = $("set-contenthash-btn"), pointStatus = $("point-status");
+  var subnamesPanel = $("subnames-panel"), subnamesIntro = $("subnames-intro"), subnamesList = $("subnames-list");
+  var subnamesManage = $("subnames-manage"), subnameLabelInput = $("subname-label-input");
+  var subnameParentSuffix = $("subname-parent-suffix"), subnameOwnerInput = $("subname-owner-input");
+  var subnamePriceEl = $("subname-price"), createSubnameBtn = $("create-subname-btn"), subnameStatus = $("subname-status");
+  var operatorSection = $("operator-section"), operatorInput = $("operator-input");
+  var operatorCurrent = $("operator-current"), operatorStatus = $("operator-status");
+  var approveOperatorBtn = $("approve-operator-btn"), removeOperatorBtn = $("remove-operator-btn");
 
   function shortAddr(a) { return a.slice(0, 6) + "…" + a.slice(-4); }
   function fmtUsdc(wei) {
@@ -93,6 +108,10 @@
     if (m.indexOf("InsufficientPayment") >= 0) return "The price changed before the transaction went through — look the name up again for a fresh quote.";
     if (m.indexOf("LabelTooLong") >= 0) return "That name is too long.";
     if (m.indexOf("Unauthorized") >= 0) return "Only the name's owner can change this — connect the wallet that owns the name.";
+    if (m.indexOf("ParentNotActive") >= 0) return "The parent name isn't active, so it can't take subnames right now.";
+    if (m.indexOf("SubnamePermanent") >= 0) return "Subnames under this name are permanent — they can't be revoked.";
+    if (m.indexOf("NotRegistered") >= 0) return "That subname doesn't exist under this name.";
+    if (m.indexOf("LabelEmpty") >= 0) return "Enter a subname first.";
     if (m.indexOf("CALL_EXCEPTION") >= 0) return "The contract rejected the transaction. Look the name up again and retry.";
     return m;
   }
@@ -162,6 +181,7 @@
     refreshConnectButton();
     if (lastLookup && lastLookup.available) showRegisterPanel(lastLookup.label);
     maybeShowPointPanel();
+    maybeShowSubnamesPanel();
     if (eip1193 && typeof eip1193.on === "function") {
       eip1193.on("accountsChanged", function () { disconnectWallet(); });
       eip1193.on("chainChanged", function () { window.location.reload(); });
@@ -228,6 +248,7 @@
     refreshConnectButton();
     registerStatus.textContent = "";
     hidePoint();
+    maybeShowSubnamesPanel();
     if (lastLookup && lastLookup.available) showRegisterPanel(lastLookup.label);
   }
 
@@ -281,6 +302,7 @@
     var label = normalizeLabel(labelInput.value);
     hideRegister();
     hidePoint();
+    hideSubnames();
     registerStatus.textContent = "";
     resultBox.classList.remove("hidden");
     if (label.length < 3) {
@@ -313,6 +335,7 @@
           "<p class='status-taken'>✗ " + label + ".arc is taken.</p>" +
           "<p>Owner: <span class='mono'>" + owner + "</span><br>Term ends (UTC): " + when + " — while a name stays in use, it renews at no charge.</p>";
         maybeShowPointPanel();
+        maybeShowSubnamesPanel();
       }
     } catch (e) {
       lastLookup = null;
@@ -344,7 +367,10 @@
         "</span> on Arc testnet. Tx: <a href='" + CFG.EXPLORER_URL + "/tx/" + receipt.hash + "'>" + receipt.hash + "</a>";
       // Refresh the lookup panel to the new reality.
       lastLookup.available = false;
+      lastLookup.owner = wallet.address;
       hideRegister();
+      maybeShowPointPanel();
+      maybeShowSubnamesPanel();
       resultBox.innerHTML = "<p class='status-taken'>✗ " + label + ".arc is taken — by you. Welcome aboard.</p>";
     } catch (e) {
       registerStatus.textContent = "Registration failed: " + contractErrText(e);
@@ -419,6 +445,250 @@
       try { await refreshPointPanel(node); } catch (e2) { /* keep the failure message */ }
     }
   });
+
+  /* ---------------- Subnames ----------------
+   * The contracts draw the line, and the panel follows it exactly:
+   * creating and revoking subnames belongs to the parent name's owner, or to
+   * an operator that owner approved for all (Registry.setApprovalForAll) —
+   * which is the standing an agent's wallet acts under. The panel checks
+   * both on the contracts and serves the two identically. Listing is a
+   * public read: anyone can see a name's subnames.
+   */
+
+  function subnodeFor(parentNode, label) {
+    var labelHash = ethers.keccak256(ethers.toUtf8Bytes(label));
+    return ethers.keccak256(ethers.concat([parentNode, labelHash]));
+  }
+
+  function hideSubnames() {
+    subnamesPanel.classList.add("hidden");
+    subnamesManage.classList.add("hidden");
+  }
+
+  // Who the connected wallet is for this name, by the contracts' own rules.
+  async function subnameStanding(node, owner) {
+    if (!wallet) return { isOwner: false, isOperator: false };
+    if (owner.toLowerCase() === wallet.address.toLowerCase()) return { isOwner: true, isOperator: false };
+    var ok = await registry.isApprovedForAll(owner, wallet.address);
+    return { isOwner: false, isOperator: !!ok };
+  }
+
+  async function loadSubnames(node, parentOwner) {
+    // Subname creations are events on the Registrar. The chain's RPC caps
+    // log scans, so the list is read from the explorer's index of the
+    // Registrar's logs (newest first), filtered to this parent — then each
+    // subname's current owner and term are read from the contracts (a
+    // revoked subname has its term cleared, so it drops off on its own).
+    var topic0 = ethers.id("SubnameRegistered(bytes32,bytes32,string,address,uint64)");
+    var coder = new ethers.AbiCoder();
+    var bySubnode = {};
+    var order = [];
+    var url = CFG.EXPLORER_URL + "/api/v2/addresses/" + CFG.REGISTRAR_ADDRESS + "/logs";
+    for (var page = 0; page < 20 && url; page++) {
+      var resp = await fetch(url);
+      if (!resp.ok) throw new Error("The explorer could not list this name's subnames.");
+      var data = await resp.json();
+      var items = data.items || [];
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        if (!it.topics || it.topics[0] !== topic0) continue;
+        if (!it.topics[2] || it.topics[2].toLowerCase() !== ethers.zeroPadValue(node, 32).toLowerCase()) continue;
+        var sn = it.topics[1];
+        if (bySubnode[sn]) continue; // newest first: the first sighting is the latest registration
+        var decoded = coder.decode(["string", "uint64"], it.data);
+        bySubnode[sn] = { subnode: sn, label: decoded[0] };
+        order.push(sn);
+      }
+      if (data.next_page_params) {
+        var qs = Object.keys(data.next_page_params).map(function (k) {
+          return k + "=" + encodeURIComponent(data.next_page_params[k]);
+        }).join("&");
+        url = CFG.EXPLORER_URL + "/api/v2/addresses/" + CFG.REGISTRAR_ADDRESS + "/logs?" + qs;
+      } else {
+        url = null;
+      }
+    }
+    var active = [];
+    for (var j = 0; j < order.length; j++) {
+      var item = bySubnode[order[j]];
+      var subOwner = await registry.owner(item.subnode);
+      var subExpiry = await registrar.expiryOf(item.subnode);
+      if (subOwner !== ethers.ZeroAddress && subExpiry > 0n) {
+        item.owner = subOwner;
+        item.expiry = subExpiry;
+        active.push(item);
+      }
+    }
+    return active;
+  }
+
+  function renderSubnames(list, parentLabel, canManage, permanent) {
+    subnamesList.textContent = "";
+    if (list.length === 0) {
+      var none = document.createElement("p");
+      none.textContent = "No subnames yet under " + parentLabel + ".arc.";
+      subnamesList.appendChild(none);
+      return;
+    }
+    list.forEach(function (item) {
+      var row = document.createElement("div");
+      row.className = "subname-row";
+      var who = document.createElement("span");
+      who.className = "who";
+      var strong = document.createElement("strong");
+      strong.textContent = item.label + "." + parentLabel + ".arc";
+      who.appendChild(strong);
+      who.appendChild(document.createTextNode(" — owner "));
+      var mono = document.createElement("span");
+      mono.className = "mono";
+      mono.textContent = item.owner;
+      who.appendChild(mono);
+      var when = new Date(Number(item.expiry) * 1000).toISOString().slice(0, 10);
+      who.appendChild(document.createTextNode(" · term ends (UTC) " + when));
+      row.appendChild(who);
+      if (canManage && !permanent) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "secondary";
+        btn.textContent = "Revoke";
+        btn.addEventListener("click", function () { revokeSubname(item.label, btn); });
+        row.appendChild(btn);
+      }
+      subnamesList.appendChild(row);
+    });
+    if (canManage && permanent) {
+      var note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Subnames under this name are permanent — they can't be revoked.";
+      subnamesList.appendChild(note);
+    }
+  }
+
+  async function refreshSubnames() {
+    if (!lastLookup || lastLookup.available || !lastLookup.owner) { hideSubnames(); return; }
+    var node = lastLookup.node, parentLabel = lastLookup.label, parentOwner = lastLookup.owner;
+    subnamesPanel.classList.remove("hidden");
+    subnamesList.textContent = "Reading subnames…";
+    try {
+      var standing = await subnameStanding(node, parentOwner);
+      var canManage = standing.isOwner || standing.isOperator;
+      var permanent = await registrar.subnamePermanent(node);
+      var price = await registrar.subnamePrice(node);
+      var list = await loadSubnames(node, parentOwner);
+      renderSubnames(list, parentLabel, canManage, permanent);
+      if (!wallet) {
+        subnamesIntro.textContent = "Subnames under " + parentLabel + ".arc. Connect the wallet that owns this name — or an operator wallet it approved — to create or revoke subnames.";
+        subnamesManage.classList.add("hidden");
+        return;
+      }
+      if (!canManage) {
+        subnamesIntro.textContent = "Subnames under " + parentLabel + ".arc. Your connected wallet doesn't own this name and isn't an approved operator for it, so this list is read-only here.";
+        subnamesManage.classList.add("hidden");
+        return;
+      }
+      subnamesIntro.textContent = standing.isOwner
+        ? "You own " + parentLabel + ".arc — its subnames are yours to create and revoke."
+        : "You're acting for " + parentLabel + ".arc as an approved operator — the standing an agent wallet acts under — with the same subname powers the owner has.";
+      subnameParentSuffix.textContent = "." + parentLabel + ".arc";
+      if (!subnameOwnerInput.value) subnameOwnerInput.value = wallet.address;
+      subnamePriceEl.textContent = price > 0n
+        ? "Price: " + fmtUsdc(price) + " (testnet), paid to the name's owner with the transaction."
+        : "Free — this name's owner charges nothing for subnames.";
+      operatorSection.classList.toggle("hidden", !standing.isOwner);
+      subnamesManage.classList.remove("hidden");
+    } catch (e) {
+      subnamesList.textContent = "Could not read this name's subnames: " + contractErrText(e);
+    }
+  }
+
+  function maybeShowSubnamesPanel() { refreshSubnames(); }
+
+  createSubnameBtn.addEventListener("click", async function () {
+    if (!wallet || !lastLookup || lastLookup.available) return;
+    var node = lastLookup.node;
+    var label = normalizeLabel(subnameLabelInput.value);
+    var newOwner = subnameOwnerInput.value.trim();
+    if (!label) { subnameStatus.textContent = "Enter a subname first."; return; }
+    if (ethers.toUtf8Bytes(label).length > 63) { subnameStatus.textContent = "That subname is too long."; return; }
+    if (!ethers.isAddress(newOwner)) { subnameStatus.textContent = "The owner address isn't a valid address."; return; }
+    createSubnameBtn.disabled = true;
+    try {
+      var price = await registrar.subnamePrice(node);
+      var registrarSigned = new ethers.Contract(CFG.REGISTRAR_ADDRESS, REGISTRAR_ABI, wallet.signer);
+      subnameStatus.textContent = "Your wallet will ask you to confirm creating " + label + "." + lastLookup.label + ".arc.";
+      var tx = await registrarSigned.registerSubname(node, label, newOwner, { value: price });
+      subnameStatus.innerHTML = "Transaction sent — waiting for confirmation… <span class='mono'>" + tx.hash + "</span>";
+      var receipt = await tx.wait();
+      subnameStatus.innerHTML =
+        "✓ <strong>" + label + "." + lastLookup.label + ".arc created</strong>, owned by <span class='mono'>" + newOwner +
+        "</span>. Tx: <a href='" + CFG.EXPLORER_URL + "/tx/" + receipt.hash + "'>" + receipt.hash + "</a>";
+      subnameLabelInput.value = "";
+      await refreshSubnames();
+    } catch (e) {
+      subnameStatus.textContent = "Creating the subname failed: " + contractErrText(e);
+    } finally {
+      createSubnameBtn.disabled = false;
+    }
+  });
+
+  async function revokeSubname(label, btn) {
+    if (!wallet || !lastLookup || lastLookup.available) return;
+    var node = lastLookup.node;
+    btn.disabled = true;
+    try {
+      var registrarSigned = new ethers.Contract(CFG.REGISTRAR_ADDRESS, REGISTRAR_ABI, wallet.signer);
+      subnameStatus.textContent = "Your wallet will ask you to confirm revoking " + label + "." + lastLookup.label + ".arc.";
+      var tx = await registrarSigned.revokeSubname(node, label);
+      subnameStatus.innerHTML = "Transaction sent — waiting for confirmation… <span class='mono'>" + tx.hash + "</span>";
+      var receipt = await tx.wait();
+      subnameStatus.innerHTML =
+        "✓ <strong>" + label + "." + lastLookup.label + ".arc revoked</strong> — it is back with the parent name's owner. Tx: <a href='" +
+        CFG.EXPLORER_URL + "/tx/" + receipt.hash + "'>" + receipt.hash + "</a>";
+      await refreshSubnames();
+    } catch (e) {
+      subnameStatus.textContent = "Revoking failed: " + contractErrText(e);
+      btn.disabled = false;
+    }
+  }
+
+  async function refreshOperatorCurrent() {
+    var addr = operatorInput.value.trim();
+    if (!wallet || !ethers.isAddress(addr)) { operatorCurrent.textContent = ""; return; }
+    try {
+      var ok = await registry.isApprovedForAll(wallet.address, addr);
+      operatorCurrent.textContent = ok
+        ? "This address is currently an approved operator for your names."
+        : "This address is not currently an approved operator for your names.";
+    } catch (e) { operatorCurrent.textContent = ""; }
+  }
+  operatorInput.addEventListener("input", refreshOperatorCurrent);
+
+  async function setOperator(approved) {
+    if (!wallet) return;
+    var addr = operatorInput.value.trim();
+    if (!ethers.isAddress(addr)) { operatorStatus.textContent = "Enter a valid operator address first."; return; }
+    approveOperatorBtn.disabled = true;
+    removeOperatorBtn.disabled = true;
+    try {
+      var registrySigned = new ethers.Contract(CFG.REGISTRY_ADDRESS, REGISTRY_ABI, wallet.signer);
+      operatorStatus.textContent = "Your wallet will ask you to confirm " + (approved ? "approving" : "removing") + " this operator.";
+      var tx = await registrySigned.setApprovalForAll(addr, approved);
+      operatorStatus.innerHTML = "Transaction sent — waiting for confirmation… <span class='mono'>" + tx.hash + "</span>";
+      var receipt = await tx.wait();
+      operatorStatus.innerHTML =
+        "✓ Operator " + (approved ? "approved" : "approval removed") + " for <span class='mono'>" + addr + "</span>. Tx: <a href='" +
+        CFG.EXPLORER_URL + "/tx/" + receipt.hash + "'>" + receipt.hash + "</a>";
+      await refreshOperatorCurrent();
+      await refreshSubnames();
+    } catch (e) {
+      operatorStatus.textContent = "That failed: " + contractErrText(e);
+    } finally {
+      approveOperatorBtn.disabled = false;
+      removeOperatorBtn.disabled = false;
+    }
+  }
+  approveOperatorBtn.addEventListener("click", function () { setOperator(true); });
+  removeOperatorBtn.addEventListener("click", function () { setOperator(false); });
 
   setContenthashBtn.addEventListener("click", async function () {
     if (!wallet || !lastLookup || lastLookup.available) return;
