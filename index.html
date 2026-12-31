@@ -161,6 +161,25 @@
       <button id="register-btn" type="button">Register name</button>
       <p id="register-status" aria-live="polite"></p>
     </div>
+
+    <div id="point-panel" class="panel gold hidden">
+      <h3>Point this name</h3>
+      <p class="muted">This name is registered to your connected wallet, so you can point it.
+      First set the resolver — the contract that answers for this name — then set a content
+      hash, the fingerprint of a page or file, so the name can carry content. Each change is a
+      transaction your wallet will ask you to confirm. Nothing is signed until you approve it
+      there.</p>
+      <p>Current resolver: <span class="mono" id="point-resolver">…</span></p>
+      <p>Current content hash: <span class="mono" id="point-contenthash">…</span></p>
+      <p><button id="set-resolver-btn" type="button">Set the resolver</button></p>
+      <p>
+        <label for="contenthash-input">Content hash (hex bytes, starting with 0x)</label>
+        <input type="text" id="contenthash-input" placeholder="0x…"
+               autocapitalize="none" spellcheck="false" aria-label="Content hash">
+      </p>
+      <p><button id="set-contenthash-btn" type="button" disabled>Set the content hash</button></p>
+      <p id="point-status" aria-live="polite"></p>
+    </div>
   </section>
 
   <section id="participate">
@@ -209,9 +228,10 @@
     <li><a href="https://x.com/Ownership010">X</a></li>
   </ul>
   <p class="muted">Ownership — the Arc Naming Service. Contracts on Arc testnet (chain 5042002):
-  Registry <span class="mono">0x523553fC7fC78F97386F0740847d9E594119D8Bb</span> ·
-  Registrar <span class="mono">0xb8351Bcc980dA96b091C42092b8d53A7C647E35b</span>.
+  Registry <span class="mono">0x8aD3CF057009c5cf5b3409e916aeF8244c0511e8</span> ·
+  Registrar <span class="mono">0x8f25356CD7dc8b78585cc77Ea79F914Cf27511C1</span>.
   Testnet only — names have no monetary value.</p>
+  <p class="muted">Support this work with Bitcoin: bc1q96sz892qrnl77yyemkxq2ku3stl2qn4e5kheex</p>
 </footer>
 
 <!-- ======== CONFIG — edit this block to configure the page ======== -->
@@ -224,8 +244,9 @@ window.OWNERSHIP_CONFIG = {
   CHAIN_NAME: "Arc Testnet",
   RPC_URL: "https://rpc.testnet.arc.io",
   EXPLORER_URL: "https://explorer.testnet.arc.io",
-  REGISTRY_ADDRESS: "0x523553fC7fC78F97386F0740847d9E594119D8Bb",
-  REGISTRAR_ADDRESS: "0xb8351Bcc980dA96b091C42092b8d53A7C647E35b"
+  REGISTRY_ADDRESS: "0x8aD3CF057009c5cf5b3409e916aeF8244c0511e8",
+  REGISTRAR_ADDRESS: "0x8f25356CD7dc8b78585cc77Ea79F914Cf27511C1",
+  RESOLVER_ADDRESS: "0xB3c7403D6F718973852085481b0c88b005BfDa71"
 };
 </script>
 <script src="js/ethers.umd.min.js"></script>
