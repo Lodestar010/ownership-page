@@ -202,6 +202,32 @@
       </div>
     </div>
 
+    <div id="market-panel" class="panel gold hidden">
+      <h3>Marketplace</h3>
+      <p class="muted" id="market-intro"></p>
+      <div id="market-listed" class="hidden">
+        <p>Listed for sale at <strong id="market-price"></strong> by <span class="mono" id="market-seller"></span>.</p>
+        <p class="muted" id="market-fee-line"></p>
+        <p><button id="market-buy-btn" type="button">Buy this name</button>
+        <button id="market-cancel-btn" type="button" class="hidden">Cancel the listing</button></p>
+      </div>
+      <div id="market-list-form" class="hidden">
+        <p>
+          <label for="market-price-input">Price (in the chain's token, USDC on Arc)</label><br>
+          <input type="text" id="market-price-input" size="20" placeholder="5.00"
+                 autocapitalize="none" spellcheck="false" aria-label="Listing price">
+        </p>
+        <p class="muted">Listing asks your wallet for up to two confirmations: first the
+        one-time approval that lets the marketplace complete a sale for you, then the
+        listing itself. A sale sends the marketplace fee to the Splitter and the rest
+        to you, in the sale's own transaction. Nothing is signed until you approve it
+        there.</p>
+        <p><button id="market-approve-btn" type="button" class="hidden">Approve the marketplace to sell for you</button>
+        <button id="market-list-btn" type="button">List this name for sale</button></p>
+      </div>
+      <p id="market-status" aria-live="polite"></p>
+    </div>
+
     <div id="subnames-panel" class="panel gold hidden">
       <h3>Subnames</h3>
       <p class="muted" id="subnames-intro"></p>
@@ -307,7 +333,8 @@ window.OWNERSHIP_CONFIG = {
   EXPLORER_URL: "https://explorer.testnet.arc.io",
   REGISTRY_ADDRESS: "0x8aD3CF057009c5cf5b3409e916aeF8244c0511e8",
   REGISTRAR_ADDRESS: "0x8f25356CD7dc8b78585cc77Ea79F914Cf27511C1",
-  RESOLVER_ADDRESS: "0xB3c7403D6F718973852085481b0c88b005BfDa71"
+  RESOLVER_ADDRESS: "0xB3c7403D6F718973852085481b0c88b005BfDa71",
+  MARKETPLACE_ADDRESS: "0xEd3E339164Ed674f7D8697FAa361Dc14AF0B2CeA"
 };
 </script>
 <script src="js/ethers.umd.min.js"></script>
