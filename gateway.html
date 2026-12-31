@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ownership Gateway — visit a name</title>
+<meta name="description" content="The Ownership gateway: enter a name and land on what it points to. No wallet needed.">
+<link rel="icon" type="image/png" href="assets/avatar-o-512.png">
+<style>
+  /* Brand: Deep Navy #002040, Yellow Gold #F8D000, white background. */
+  :root { --navy: #002040; --gold: #F8D000; --white: #ffffff; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--white); color: var(--navy);
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    line-height: 1.55; font-size: 17px;
+  }
+  .testnet-strip {
+    background: var(--navy); color: var(--gold); text-align: center;
+    font-weight: bold; letter-spacing: 0.04em; padding: 0.45rem 1rem; font-size: 0.92rem;
+  }
+  main { max-width: 40rem; margin: 0 auto; padding: 2.5rem 1rem 3rem; }
+  h1 { font-size: 1.9rem; margin: 0 0 0.5rem; }
+  p.lede { margin: 0 0 1.5rem; }
+  form { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+  input[type="text"] {
+    flex: 1 1 14rem; font-size: 1.05rem; padding: 0.6rem 0.75rem;
+    border: 2px solid var(--navy); border-radius: 4px; color: var(--navy);
+  }
+  button {
+    font-size: 1.05rem; font-weight: bold; padding: 0.6rem 1.2rem;
+    background: var(--gold); color: var(--navy); border: 2px solid var(--navy);
+    border-radius: 4px; cursor: pointer;
+  }
+  #gw-status { margin-top: 1.25rem; min-height: 1.5em; }
+  .suffix { align-self: center; font-size: 1.05rem; }
+</style>
+</head>
+<body>
+<div class="testnet-strip">TESTNET — Ownership on Arc Testnet</div>
+<main>
+  <h1>Visit a name</h1>
+  <p class="lede">Enter an Ownership name and this door takes you to what it points to. No wallet, no sign-in — names here resolve for anyone.</p>
+  <form id="gw-form">
+    <input type="text" id="gw-name" placeholder="firstlight" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <span class="suffix">.arc</span>
+    <button type="submit">Go</button>
+  </form>
+  <p id="gw-status" role="status"></p>
+</main>
+<script src="js/ethers.umd.min.js"></script>
+<script src="js/gateway.js"></script>
+</body>
+</html>
