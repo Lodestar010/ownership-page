@@ -40,6 +40,13 @@
     "function setApprovalForAll(address operator, bool approved)",
     "function setOwner(bytes32 node, address newOwner)"
   ];
+  var MARKETPLACE_ABI = [
+    "function listingFor(string label) view returns (address seller, uint256 price, bool active)",
+    "function feeBpsFor(bytes32 node) view returns (uint256)",
+    "function list(string label, uint256 price)",
+    "function cancelListing(string label)",
+    "function buy(string label) payable"
+  ];
   var RESOLVER_ABI = [
     "function contenthash(bytes32 node) view returns (bytes)",
     "function setContenthash(bytes32 node, bytes hash)"
@@ -55,6 +62,7 @@
     "function subnamePermanent(bytes32 parentNode) view returns (bool)",
     "function syncTransfer(bytes32 node)",
     "function lastUseOf(bytes32 node) view returns (uint64)",
+    "function isFamilyFree(address account) view returns (bool)",
     "event SubnameRegistered(bytes32 indexed subnode, bytes32 indexed parentNode, string label, address indexed owner, uint64 expiry)",
     "event SubnameRevoked(bytes32 indexed subnode, bytes32 indexed parentNode)"
   ];
@@ -63,6 +71,7 @@
   var registry = new ethers.Contract(CFG.REGISTRY_ADDRESS, REGISTRY_ABI, readProvider);
   var registrar = new ethers.Contract(CFG.REGISTRAR_ADDRESS, REGISTRAR_ABI, readProvider);
   var resolver = new ethers.Contract(CFG.RESOLVER_ADDRESS, RESOLVER_ABI, readProvider);
+  var marketplace = new ethers.Contract(CFG.MARKETPLACE_ADDRESS, MARKETPLACE_ABI, readProvider);
 
   // Wallet state: { kind: 'metamask' | 'walletconnect', provider (BrowserProvider),
   //                 signer, address }
@@ -85,6 +94,11 @@
   var transferPanel = $("transfer-panel"), transferIntro = $("transfer-intro"), transferOwnerEl = $("transfer-owner");
   var transferManage = $("transfer-manage"), transferToInput = $("transfer-to-input");
   var transferBtn = $("transfer-btn"), transferStatus = $("transfer-status");
+  var marketPanel = $("market-panel"), marketIntro = $("market-intro"), marketListed = $("market-listed");
+  var marketPriceEl = $("market-price"), marketSellerEl = $("market-seller"), marketFeeLine = $("market-fee-line");
+  var marketListForm = $("market-list-form"), marketPriceInput = $("market-price-input");
+  var marketApproveBtn = $("market-approve-btn"), marketListBtn = $("market-list-btn");
+  var marketBuyBtn = $("market-buy-btn"), marketCancelBtn = $("market-cancel-btn"), marketStatus = $("market-status");
   var operatorSection = $("operator-section"), operatorInput = $("operator-input");
   var operatorCurrent = $("operator-current"), operatorStatus = $("operator-status");
   var approveOperatorBtn = $("approve-operator-btn"), removeOperatorBtn = $("remove-operator-btn");
@@ -189,6 +203,7 @@
     maybeShowPointPanel();
     maybeShowSubnamesPanel();
     maybeShowTransferPanel();
+    maybeShowMarketPanel();
     if (eip1193 && typeof eip1193.on === "function") {
       eip1193.on("accountsChanged", function () { disconnectWallet(); });
       eip1193.on("chainChanged", function () { window.location.reload(); });
@@ -257,6 +272,7 @@
     hidePoint();
     maybeShowSubnamesPanel();
     maybeShowTransferPanel();
+    maybeShowMarketPanel();
     if (lastLookup && lastLookup.available) showRegisterPanel(lastLookup.label);
   }
 
@@ -346,6 +362,7 @@
         maybeShowPointPanel();
         maybeShowSubnamesPanel();
         maybeShowTransferPanel();
+    maybeShowMarketPanel();
       }
     } catch (e) {
       lastLookup = null;
@@ -382,6 +399,7 @@
       maybeShowPointPanel();
       maybeShowSubnamesPanel();
       maybeShowTransferPanel();
+    maybeShowMarketPanel();
       resultBox.innerHTML = "<p class='status-taken'>✗ " + label + ".arc is taken — by you. Welcome aboard.</p>";
     } catch (e) {
       registerStatus.textContent = "Registration failed: " + contractErrText(e);
@@ -797,5 +815,187 @@
       transferBtn.disabled = false;
     }
   });
+  /* ---------------- Marketplace ----------------
+   * The Marketplace contract holds the listing book. Listing asks the
+   * seller to have approved the marketplace as a Registry operator
+   * first (one-time) — the panel checks that standing and offers the
+   * approval before the listing when it's missing. A buy is atomic:
+   * the commons fee (a percentage that falls the longer the seller
+   * held the name, waived for family sellers) goes to the Splitter,
+   * the rest goes to the seller, ownership moves to the buyer, and
+   * any overpayment comes straight back — all in the buy's own
+   * transaction.
+   */
+
+  function hideMarket() {
+    marketPanel.classList.add("hidden");
+    marketListed.classList.add("hidden");
+    marketListForm.classList.add("hidden");
+  }
+
+  function fmtAmount(wei) {
+    var s = ethers.formatEther(wei);
+    if (s.indexOf(".") >= 0) s = s.replace(/0+$/, "").replace(/\.$/, ".0");
+    return s;
+  }
+
+  async function refreshMarket() {
+    if (!lastLookup || lastLookup.available || !lastLookup.owner) { hideMarket(); return; }
+    if (lastLookup.owner === ethers.ZeroAddress) { hideMarket(); return; }
+    var label = lastLookup.label, node = lastLookup.node, owner = lastLookup.owner;
+    marketPanel.classList.remove("hidden");
+    marketStatus.textContent = "";
+    var listing;
+    try {
+      listing = await marketplace.listingFor(label);
+    } catch (e) { hideMarket(); return; }
+    var isListed = listing[2];
+    var standing = wallet ? await subnameStanding(node, owner) : { isOwner: false, isOperator: false };
+
+    if (isListed) {
+      var seller = listing[0], price = listing[1];
+      marketListed.classList.remove("hidden");
+      marketListForm.classList.add("hidden");
+      marketPriceEl.textContent = fmtAmount(price);
+      marketSellerEl.textContent = seller;
+      var fee = 0n, feeBps = 0n, familyFree = false;
+      try {
+        familyFree = await registrar.isFamilyFree(seller);
+        if (!familyFree) {
+          feeBps = await marketplace.feeBpsFor(node);
+          fee = (price * feeBps) / 10000n;
+        }
+      } catch (e) { /* fee line stays plain if the read fails */ }
+      marketFeeLine.textContent = familyFree
+        ? "This seller is family — no marketplace fee. The whole price goes to the seller."
+        : "A sale at this price sends " + fmtAmount(fee) + " to the Splitter as the marketplace fee (" +
+          (Number(feeBps) / 100).toString() + "% — the fee falls the longer a name is held) and " +
+          fmtAmount(price - fee) + " to the seller, in the sale's own transaction.";
+      var mine = wallet && wallet.address.toLowerCase() === seller.toLowerCase();
+      marketBuyBtn.classList.toggle("hidden", !wallet || mine);
+      var canCancel = wallet && (mine || standing.isOperator || standing.isOwner);
+      marketCancelBtn.classList.toggle("hidden", !canCancel);
+      marketIntro.textContent = !wallet
+        ? "Connect a wallet to buy this name."
+        : mine
+          ? "This is your listing."
+          : "This name is for sale. Buying moves it to your wallet at once.";
+      return;
+    }
+
+    marketListed.classList.add("hidden");
+    if (!wallet) {
+      marketListForm.classList.add("hidden");
+      marketIntro.textContent = "This name isn't listed for sale. Connect the wallet that owns it — or an operator wallet it approved — to list it.";
+      return;
+    }
+    if (!standing.isOwner && !standing.isOperator) {
+      marketListForm.classList.add("hidden");
+      marketIntro.textContent = "This name isn't listed for sale, and your connected wallet doesn't own it or act for its owner, so it can't list it.";
+      return;
+    }
+    marketIntro.textContent = standing.isOwner
+      ? "You own " + label + ".arc — you can list it for sale."
+      : "You're acting for " + label + ".arc as an approved operator and can list it for its owner.";
+    marketListForm.classList.remove("hidden");
+    var approved = await registry.isApprovedForAll(owner, CFG.MARKETPLACE_ADDRESS);
+    marketApproveBtn.classList.toggle("hidden", approved);
+    marketListBtn.disabled = !approved;
+    if (!approved) {
+      marketStatus.textContent = "One step first: the marketplace needs the owner's one-time approval to complete a sale. Approve it above, then the listing can be placed.";
+    }
+  }
+
+  function maybeShowMarketPanel() { refreshMarket(); }
+
+  marketApproveBtn.addEventListener("click", async function () {
+    if (!wallet || !lastLookup || lastLookup.available) return;
+    marketApproveBtn.disabled = true;
+    try {
+      var registrySigned = new ethers.Contract(CFG.REGISTRY_ADDRESS, REGISTRY_ABI, wallet.signer);
+      marketStatus.textContent = "Your wallet will ask you to confirm approving the marketplace to complete sales for the owner of " + lastLookup.label + ".arc.";
+      var tx = await registrySigned.setApprovalForAll(CFG.MARKETPLACE_ADDRESS, true);
+      marketStatus.innerHTML = "Approval sent — waiting for confirmation… <span class='mono'>" + tx.hash + "</span>";
+      await tx.wait();
+      marketStatus.textContent = "✓ The marketplace is approved. The listing can be placed now.";
+      await refreshMarket();
+    } catch (e) {
+      marketStatus.textContent = "The approval failed: " + contractErrText(e);
+    } finally {
+      marketApproveBtn.disabled = false;
+    }
+  });
+
+  marketListBtn.addEventListener("click", async function () {
+    if (!wallet || !lastLookup || lastLookup.available) return;
+    var label = lastLookup.label;
+    var raw = marketPriceInput.value.trim();
+    var price;
+    try { price = ethers.parseEther(raw); } catch (e) { price = 0n; }
+    if (price <= 0n) { marketStatus.textContent = "Enter a price above zero."; return; }
+    marketListBtn.disabled = true;
+    try {
+      var marketSigned = new ethers.Contract(CFG.MARKETPLACE_ADDRESS, MARKETPLACE_ABI, wallet.signer);
+      marketStatus.textContent = "Your wallet will ask you to confirm listing " + label + ".arc at " + raw + ".";
+      var tx = await marketSigned.list(label, price);
+      marketStatus.innerHTML = "Listing sent — waiting for confirmation… <span class='mono'>" + tx.hash + "</span>";
+      var receipt = await tx.wait();
+      marketStatus.innerHTML = "✓ <strong>" + label + ".arc is listed for sale</strong> at " + fmtAmount(price) + ". Tx: <a href='" +
+        CFG.EXPLORER_URL + "/tx/" + receipt.hash + "'>" + receipt.hash + "</a>";
+      marketPriceInput.value = "";
+      labelInput.value = label;
+      doLookup({ preventDefault: function () {} });
+    } catch (e) {
+      marketStatus.textContent = "The listing failed: " + contractErrText(e);
+    } finally {
+      marketListBtn.disabled = false;
+    }
+  });
+
+  marketBuyBtn.addEventListener("click", async function () {
+    if (!wallet || !lastLookup || lastLookup.available) return;
+    var label = lastLookup.label;
+    marketBuyBtn.disabled = true;
+    try {
+      var listing = await marketplace.listingFor(label);
+      if (!listing[2]) { marketStatus.textContent = "That listing is no longer active."; await refreshMarket(); return; }
+      var price = listing[1];
+      var marketSigned = new ethers.Contract(CFG.MARKETPLACE_ADDRESS, MARKETPLACE_ABI, wallet.signer);
+      marketStatus.textContent = "Your wallet will ask you to confirm buying " + label + ".arc for " + fmtAmount(price) + ".";
+      var tx = await marketSigned.buy(label, { value: price });
+      marketStatus.innerHTML = "Purchase sent — waiting for confirmation… <span class='mono'>" + tx.hash + "</span>";
+      var receipt = await tx.wait();
+      marketStatus.innerHTML = "✓ <strong>" + label + ".arc is yours.</strong> The fee went to the Splitter and the rest to the seller in the same transaction. Tx: <a href='" +
+        CFG.EXPLORER_URL + "/tx/" + receipt.hash + "'>" + receipt.hash + "</a>";
+      labelInput.value = label;
+      doLookup({ preventDefault: function () {} });
+    } catch (e) {
+      marketStatus.textContent = "The purchase failed: " + contractErrText(e);
+    } finally {
+      marketBuyBtn.disabled = false;
+    }
+  });
+
+  marketCancelBtn.addEventListener("click", async function () {
+    if (!wallet || !lastLookup || lastLookup.available) return;
+    var label = lastLookup.label;
+    marketCancelBtn.disabled = true;
+    try {
+      var marketSigned = new ethers.Contract(CFG.MARKETPLACE_ADDRESS, MARKETPLACE_ABI, wallet.signer);
+      marketStatus.textContent = "Your wallet will ask you to confirm cancelling the listing for " + label + ".arc.";
+      var tx = await marketSigned.cancelListing(label);
+      marketStatus.innerHTML = "Cancellation sent — waiting for confirmation… <span class='mono'>" + tx.hash + "</span>";
+      var receipt = await tx.wait();
+      marketStatus.innerHTML = "✓ <strong>The listing for " + label + ".arc is cancelled.</strong> Tx: <a href='" +
+        CFG.EXPLORER_URL + "/tx/" + receipt.hash + "'>" + receipt.hash + "</a>";
+      labelInput.value = label;
+      doLookup({ preventDefault: function () {} });
+    } catch (e) {
+      marketStatus.textContent = "Cancelling the listing failed: " + contractErrText(e);
+    } finally {
+      marketCancelBtn.disabled = false;
+    }
+  });
+
   refreshConnectButton();
 })();
