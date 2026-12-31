@@ -183,6 +183,25 @@
       <p id="point-status" aria-live="polite"></p>
     </div>
 
+    <div id="transfer-panel" class="panel gold hidden">
+      <h3>Transfer this name</h3>
+      <p class="muted" id="transfer-intro"></p>
+      <p>Current owner: <span class="mono" id="transfer-owner">…</span></p>
+      <div id="transfer-manage" class="hidden">
+        <p>
+          <label for="transfer-to-input">New owner (address)</label><br>
+          <input type="text" id="transfer-to-input" size="44"
+                 autocapitalize="none" spellcheck="false" aria-label="New owner address">
+        </p>
+        <p class="muted">A transfer is final — the name leaves the current owner completely,
+        subnames and all. Your wallet will ask for two confirmations: the transfer itself,
+        then a short sync so the name's activity record shows the move. Nothing is signed
+        until you approve it there.</p>
+        <p><button id="transfer-btn" type="button">Transfer name</button></p>
+        <p id="transfer-status" aria-live="polite"></p>
+      </div>
+    </div>
+
     <div id="subnames-panel" class="panel gold hidden">
       <h3>Subnames</h3>
       <p class="muted" id="subnames-intro"></p>
