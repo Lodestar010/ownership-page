@@ -1,0 +1,3 @@
+/ipfs/*
+  Content-Type: application/vnd.ipld.car
+  Access-Control-Allow-Origin: *
